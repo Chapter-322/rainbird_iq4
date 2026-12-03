@@ -20,5 +20,5 @@
   "requirements": [
     "curl_cffi>=0.7.0"
   ],
-  "version": "1.10.2"
+  "version": "1.10.3"
 }

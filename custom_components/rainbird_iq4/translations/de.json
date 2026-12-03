@@ -100,7 +100,8 @@
         "state": {
           "scheduled": "Geplant",
           "not_scheduled": "Nicht geplant",
-          "disabled": "Deaktiviert"
+          "disabled": "Deaktiviert",
+          "controller_off": "Steuergerät aus"
         }
       }
     },

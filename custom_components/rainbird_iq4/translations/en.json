@@ -100,7 +100,8 @@
         "state": {
           "scheduled": "Scheduled",
           "not_scheduled": "Not scheduled",
-          "disabled": "Disabled"
+          "disabled": "Disabled",
+          "controller_off": "Controller off"
         }
       }
     },

@@ -119,13 +119,13 @@ be assigned to its own area. Everything else stays on the controller device.
 | Entity | Description |
 |---|---|
 | Station 001–N | Zone status: `idle` / `running` / `paused` |
-| Program A–N Status | Program status: `scheduled` / `not_scheduled` / `disabled` |
+| Program A–N Status | Program status: `scheduled` / `not_scheduled` / `disabled` / `controller_off` |
 | Rain Delay | Days remaining (0 = no delay) |
-| Controller Mode | `auto` / `off` |
+| Controller Mode | `auto` / `off` (attributes: `raw_mode`, `mode_source`: `satellite` / `fallback`) |
 | Alarms | Unacknowledged alarm count |
 | Warnings | Unacknowledged warning count |
 
-**Controller Mode attributes:** raw_mode — the mode exactly as Rain Bird reports it. Only *auto* and *off* are mapped so far; if Controller Mode shows *Unknown*, please report this value in an issue.
+**Controller Mode attributes:** raw_mode — the mode exactly as Rain Bird reports it. Only *auto* and *off* are mapped so far; if Controller Mode shows *Unknown*, please report this value in an issue. mode_source — where the mode came from: *satellite* (GetSatellite) or *fallback* (GetSatelliteList, used when GetSatellite is refused). Only a *satellite* OFF suspends program schedules (see Program status).
 
 **Station attributes:** terminal, last_run, last_run_completed, remaining time, run_ends_at, is_active
 
@@ -144,9 +144,25 @@ attribute is absent it keeps estimating from the requested duration instead.
 
 **Program attributes (Cyclic):** start_time, schedule_type, skip_days, excluded_days, steps, weather_adjust, seasonal_adjust, next_run
 
-All programs also carry raw_program_type and raw_et_adjust_type, the values as
-Rain Bird reports them; schedule_type and weather_adjust read *weekly* and
-*none* for anything not yet mapped.
+weather_adjust is *automatic* (Automatic Seasonal Adjust in the Rain Bird
+app), *manual* (Manual Seasonal Adjust, at the seasonal_adjust percentage) or
+*unknown*. All programs also carry raw_program_type and raw_et_adjust_type,
+the values as Rain Bird reports them; schedule_type reads *weekly* and
+weather_adjust *unknown* for anything not yet mapped.
+
+**Program status:** *disabled* if the program is turned off, *not_scheduled*
+if it has no start time or (weekly) no days, *controller_off* if it has a
+schedule but the controller is set to OFF, and *scheduled* otherwise, in that
+order of precedence. In OFF Rain Bird suspends every schedule, as the app
+shows with "Not scheduled": the program keeps its start_time, days and steps,
+but has no next_run and its calendar shows no events. The Rain Bird app keeps
+offering Manual Water and Run Now in OFF, so zone switches and Run Program
+buttons stay available too. Only the OFF mode suspends the schedule; an
+unmapped Controller Mode leaves it as it is. If GetSatellite is refused
+(403), as on some ME3 accounts on the web channel, the controller mode comes
+from a fallback (mode_source: *fallback* on the Controller Mode sensor) and
+programs never show *controller_off* (see "ME3: Program Status / Calendar /
+Controller Mode missing").
 
 ### Binary Sensors
 | Entity | Description |
@@ -157,7 +173,7 @@ Rain Bird reports them; schedule_type and weather_adjust read *weekly* and
 **Forecast attributes (when enabled):** percent threshold, rainfall threshold (inches), delay_days
 
 ### Calendar
-One calendar entity per scheduled program showing upcoming irrigation events. Supports Weekly, Odd, Even and Cyclic schedule types.
+One calendar entity per scheduled program showing upcoming irrigation events. Supports Weekly, Odd, Even and Cyclic schedule types. While the controller is set to OFF the calendars are empty, so calendar triggers in automations do not fire.
 
 ### Switches
 One per zone, on the zone's device. Turning it on runs the zone for the
@@ -202,7 +218,7 @@ Card options:
 | `default_duration` | `10` | Initial run duration in minutes |
 | `entities` | unset | Fixed list of station entities |
 | `show_programs` | `true` | Show program schedule/status rows |
-| `hide_inactive_programs` | `false` | Hide programs that are not scheduled or disabled |
+| `hide_inactive_programs` | `false` | Hide programs that are not scheduled, disabled, or suspended by the controller being OFF |
 | `hide_inactive_stations` | `false` | Hide stations not assigned to any program |
 | `refresh_throttle_seconds` | `30` | Minimum seconds between refresh button calls from the card |
 | `start_refresh_delay_seconds` | — | Ignored since v1.5.0 |
@@ -286,6 +302,8 @@ This is a restriction on Rain Bird's account tiers, not a bug in this integratio
 ### ME3: Program Status / Calendar / Controller Mode missing
 
 On some **ESP-ME3** accounts, Program Status sensors and Calendar entities don't get created, and Controller Mode shows "Off" despite an active schedule in the app. This happens when the web/IQ auth channel returns `403` or an unusable response on the endpoints these entities are built from — the same underlying account-tier restriction described above, just affecting a different set of endpoints.
+
+If GetSatellite is refused (403), as on some ME3 accounts on the web channel, the controller mode comes from a fallback (mode_source: *fallback* on the Controller Mode sensor) and programs never show *controller_off*, because that fallback can read OFF while the schedule is running. The log also records it at INFO level (`GetSatellite unavailable for satellite …, using GetSatelliteList fallback`), which Home Assistant's default warning level hides.
 
 **Fix:** switch **Authentication channel** to **Mobile app** in the integration's **Configure** screen (same fix as the US zone-control 403). Confirmed to resolve this on an affected account. If you already switched to the app channel to fix zone control, these entities should already be working.
 

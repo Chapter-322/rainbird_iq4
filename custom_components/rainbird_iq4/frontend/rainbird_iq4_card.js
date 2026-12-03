@@ -917,7 +917,11 @@ class RainBirdIQ4Card extends HTMLElement {
       scheduleLine,
       attrs.next_run ? `Next: ${this._formatNextRun(attrs.next_run)}` : null,
       Number(attrs.steps || 0) > 0 ? `${attrs.steps} step${Number(attrs.steps) === 1 ? "" : "s"}` : null,
-      attrs.weather_adjust ? `${attrs.weather_adjust} adjust` : null,
+      // "unknown" is an unmapped etAdjustType: "unknown adjust" would read
+      // as a setting, so only the percentage is shown for it.
+      attrs.weather_adjust && attrs.weather_adjust !== "unknown"
+        ? `${attrs.weather_adjust} adjust`
+        : null,
       attrs.seasonal_adjust !== undefined ? `${attrs.seasonal_adjust}%` : null,
     ]
       .filter(Boolean)
@@ -1935,7 +1939,7 @@ class RainBirdIQ4CardEditor extends HTMLElement {
         </label>
         <label class="check">
           <input data-key="hide_inactive_programs" type="checkbox" ${this._config.hide_inactive_programs ? "checked" : ""}>
-          Hide inactive programs (not scheduled / disabled)
+          Hide inactive programs (not scheduled / disabled / controller off)
         </label>
         <label class="check">
           <input data-key="hide_inactive_stations" type="checkbox" ${this._config.hide_inactive_stations ? "checked" : ""}>

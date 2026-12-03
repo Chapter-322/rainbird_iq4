@@ -21,6 +21,7 @@ from .coordinator import (
     PROGRAM_TYPE_EVEN,
     PROGRAM_TYPE_CYCLIC,
     WEEKDAY_NAMES,
+    controller_is_off,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -205,6 +206,16 @@ class RainBirdCalendar(CalendarEntity):
                         pass
         return total or 30
 
+    def _schedule_suspended(self) -> bool:
+        """No runs while the controller dial is on OFF.
+
+        Read on every call, and the config coordinator listener below
+        rewrites the state, so a dial change shows up on the next config
+        poll without a reload. This also keeps calendar triggers in
+        automations from firing for runs that will not happen.
+        """
+        return controller_is_off(self._config_coordinator)
+
     @property
     def available(self) -> bool:
         return self._coordinator.last_update_success
@@ -221,7 +232,7 @@ class RainBirdCalendar(CalendarEntity):
     def event(self) -> CalendarEvent | None:
         """Return the irrigation event in progress, or else the next one."""
         program = self._get_program()
-        if not program.get("startTime"):
+        if not program.get("startTime") or self._schedule_suspended():
             return None
         now = dt_util.now(self._tz)
         # Long enough to reach the next run of any cyclic program.
@@ -244,7 +255,7 @@ class RainBirdCalendar(CalendarEntity):
     ) -> list[CalendarEvent]:
         """Return all irrigation events between start_date and end_date."""
         program = self._get_program()
-        if not program.get("startTime"):
+        if not program.get("startTime") or self._schedule_suspended():
             return []
 
         days_ahead = (end_date.date() - start_date.date()).days + 1

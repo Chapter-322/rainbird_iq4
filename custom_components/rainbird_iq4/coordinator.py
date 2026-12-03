@@ -123,6 +123,37 @@ def _parse_excluded_weekdays(hybrid_str: str) -> list[str]:
     return [WEEKDAY_NAMES[i] for i, bit in enumerate(hybrid_str) if bit == "0"]
 
 
+SYSTEM_MODE_OFF = 1  # systemMode with the controller dial on OFF
+
+# Where systemMode came from: GetSatellite's logicalDialPos, or the
+# GetSatelliteList frontPanelState used when GetSatellite is refused (403).
+MODE_SOURCE_SATELLITE = "satellite"
+MODE_SOURCE_FALLBACK  = "fallback"
+
+
+def controller_is_off(config_coordinator) -> bool:
+    """True only when a current GetSatellite reading has the dial on OFF.
+
+    In OFF Rain Bird suspends every schedule, so this gates schedule
+    reporting only, never manual control. Anything other than an explicit
+    OFF, missing data and unmapped modes included, leaves the schedule
+    visible: hiding a real schedule because of a value we do not understand
+    is the worse failure. For the same reason two readings are not trusted:
+    an OFF from the GetSatelliteList fallback (on some ME3 accounts it reads
+    OFF while the schedule is running), and the last known data once config
+    polling has failed. The program sensor and calendar take their
+    availability from the program coordinator, so without that check an old
+    OFF would keep hiding the schedule for as long as polling failed.
+    """
+    if not config_coordinator.last_update_success or not config_coordinator.data:
+        return False
+    satellite = config_coordinator.data.get("satellite", {})
+    return (
+        satellite.get("modeSource") == MODE_SOURCE_SATELLITE
+        and satellite.get("systemMode") == SYSTEM_MODE_OFF
+    )
+
+
 # Map day name to Python weekday (Monday=0)
 _WEEKDAY_MAP = {
     "Sun": 6, "Mon": 0, "Tue": 1, "Wed": 2, "Thu": 3, "Fri": 4, "Sat": 5,
@@ -760,9 +791,14 @@ class RainBirdConfigCoordinator(DataUpdateCoordinator):
         sid = self.satellite_id
 
         # GetSatellite returns 403 on some controller types (e.g. ESP-ME3).
-        # Fall back to GetSatelliteList in that case.
+        # Fall back to GetSatelliteList in that case. The source of the mode
+        # is kept: on some ME3 accounts the fallback's frontPanelState reads
+        # OFF while the schedule is active, so only a mode from GetSatellite
+        # is trusted to suspend schedules (see controller_is_off).
         raw = self.api.get_satellite(sid)
+        mode_source = MODE_SOURCE_SATELLITE
         if raw is None:
+            mode_source = MODE_SOURCE_FALLBACK
             _LOGGER.info(
                 "GetSatellite unavailable for satellite %s, using GetSatelliteList fallback",
                 sid,
@@ -796,6 +832,7 @@ class RainBirdConfigCoordinator(DataUpdateCoordinator):
                 "version":    raw.get("versionString"),
                 "enabled":    raw.get("satelliteEnabled"),
                 "systemMode": raw.get("logicalDialPos"),
+                "modeSource": mode_source,
                 "model":      get_controller_model(raw.get("type")),
             },
             "connection": {
@@ -902,7 +939,11 @@ class RainBirdProgramCoordinator(DataUpdateCoordinator):
         # Enrich programs
         programs_data = []
         for p in programs:
-            et_type          = p.get("etAdjustType", 6)
+            # Stored as reported, absent included: a default here would make
+            # a missing type read as manual and hide it from
+            # raw_et_adjust_type. Only the choice of adjustedValue below
+            # treats a missing type as manual (6), the safer reading.
+            et_type          = p.get("etAdjustType")
             program_type     = p.get("type", PROGRAM_TYPE_WEEKLY)
             start_time       = _parse_start_time(p.get("startTime"))
             week_days        = _parse_weekdays(p.get("weekDays", ""))
@@ -931,6 +972,7 @@ class RainBirdProgramCoordinator(DataUpdateCoordinator):
                 "nextCyclicalStartDate": p.get("nextCyclicalStartDate"),
                 "nextRun":          next_run,
                 "adjust":           p.get("programAdjust"),
+                # 7 = automatic (seasonal adjust from weather data), 6 = manual.
                 "adjustedValue":    p.get("tempProgramAdjust") if et_type == 7 else p.get("programAdjust"),
                 "steps":            p.get("numberOfProgramSteps"),
                 "etAdjustType":     et_type,

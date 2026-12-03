@@ -100,7 +100,8 @@
         "state": {
           "scheduled": "Programmé",
           "not_scheduled": "Non programmé",
-          "disabled": "Désactivé"
+          "disabled": "Désactivé",
+          "controller_off": "Contrôleur éteint"
         }
       }
     },

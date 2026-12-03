@@ -15,7 +15,7 @@ from homeassistant.util import slugify
 
 from .const import DOMAIN
 from .device import zone_device_info, zone_name
-from .coordinator import RainBirdCoordinator, RainBirdConfigCoordinator, RainBirdProgramCoordinator, PROGRAM_TYPE_WEEKLY, PROGRAM_TYPE_ODD, PROGRAM_TYPE_EVEN, PROGRAM_TYPE_CYCLIC
+from .coordinator import RainBirdCoordinator, RainBirdConfigCoordinator, RainBirdProgramCoordinator, PROGRAM_TYPE_WEEKLY, PROGRAM_TYPE_ODD, PROGRAM_TYPE_EVEN, PROGRAM_TYPE_CYCLIC, controller_is_off
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -269,8 +269,12 @@ class RainBirdStationSensor(SensorEntity):
 class RainBirdProgramSensor(SensorEntity):
     """Sensor reporting the configuration of an irrigation program — program polling."""
 
+    # etAdjustType as the Rain Bird app shows it; set_weather_adjust_manual
+    # and set_weather_adjust_automatic write these same values.
+    WEATHER_ADJUST = {6: "manual", 7: "automatic"}
+
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["scheduled", "not_scheduled", "disabled"]
+    _attr_options = ["scheduled", "not_scheduled", "disabled", "controller_off"]
     _attr_has_entity_name = True
     _attr_translation_key = "program_status"
 
@@ -311,6 +315,12 @@ class RainBirdProgramSensor(SensorEntity):
 
     @property
     def native_value(self) -> str:
+        """Program status.
+
+        Order matters: a disabled program, or one with no schedule, has
+        nothing for the controller dial to suspend, so those two states win
+        over controller_off and do not flip when the dial moves.
+        """
         program = self._get_program()
         if not program.get("isEnabled"):
             return "disabled"
@@ -319,12 +329,13 @@ class RainBirdProgramSensor(SensorEntity):
         program_type = program.get("programType", PROGRAM_TYPE_WEEKLY)
         if program_type == PROGRAM_TYPE_WEEKLY and not program.get("weekDays"):
             return "not_scheduled"
+        if controller_is_off(self._config_coordinator):
+            return "controller_off"
         return "scheduled"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         program = self._get_program()
-        et_type      = program.get("etAdjustType", 6)
         program_type = program.get("programType", PROGRAM_TYPE_WEEKLY)
 
         # Build schedule_type string
@@ -341,18 +352,24 @@ class RainBirdProgramSensor(SensorEntity):
             "start_time":      program.get("startTime"),
             "schedule_type":   schedule_type,
             "steps":           program.get("steps"),
-            "weather_adjust":  "automatic" if et_type == 7 else "none",
+            # No default for a missing etAdjustType: it must read "unknown",
+            # not pass for manual.
+            "weather_adjust":  self.WEATHER_ADJUST.get(program.get("etAdjustType"), "unknown"),
             "seasonal_adjust": program.get("adjustedValue"),
-            # Values as Rain Bird reports them. schedule_type and
-            # weather_adjust fall back to "weekly" and "none" for anything
+            # Values as Rain Bird reports them. schedule_type falls back to
+            # "weekly" and weather_adjust to "unknown" for anything
             # unrecognised, so these are what tells an unmapped value apart.
+            # raw_program_type still reads 0 (weekly) when Rain Bird omits
+            # the type, because the coordinator defaults it.
             "raw_program_type":   program.get("programType"),
             "raw_et_adjust_type": program.get("etAdjustType"),
         }
 
-        # next_run is calculated for all program types in the coordinator
+        # next_run is calculated for all program types in the coordinator.
+        # With the controller on OFF there is no next run: the schedule stays
+        # configured (and in the attributes above) but will not fire.
         next_run = program.get("nextRun")
-        if next_run:
+        if next_run and not controller_is_off(self._config_coordinator):
             attrs["next_run"] = next_run
 
         if program_type == PROGRAM_TYPE_WEEKLY:
@@ -425,11 +442,17 @@ class RainBirdControllerModeSensor(CoordinatorEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        """The mode exactly as Rain Bird reports it.
+        """The mode exactly as Rain Bird reports it, and where it came from.
 
         Only "off" and "auto" are mapped so far; a controller in any other
         mode reads as unknown. The raw value is what a user can report so the
-        missing mode can be mapped.
+        missing mode can be mapped. mode_source is "satellite" (GetSatellite)
+        or "fallback" (GetSatelliteList, used when GetSatellite is refused);
+        a fallback OFF does not suspend program schedules, and this attribute
+        is how a user can tell why.
         """
         satellite = self.coordinator.data.get("satellite", {}) if self.coordinator.data else {}
-        return {"raw_mode": satellite.get("systemMode")}
+        return {
+            "raw_mode": satellite.get("systemMode"),
+            "mode_source": satellite.get("modeSource"),
+        }
